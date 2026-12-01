@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PlanetManager } from '../planets/PlanetManager.js';
 
 export class SceneManager {
   constructor(container) {
@@ -8,8 +9,9 @@ export class SceneManager {
     this.scene.background = new THREE.Color(0x050713);
     this.scene.fog = new THREE.FogExp2(0x050713, 0.0022);
 
+    this.mobileLayout = window.innerWidth < 700;
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 1600);
-    this.defaultCameraPosition = new THREE.Vector3(0, 15, 42);
+    this.defaultCameraPosition = this.getDefaultCameraPosition();
     this.camera.position.copy(this.defaultCameraPosition);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -22,7 +24,7 @@ export class SceneManager {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.domElement.setAttribute('aria-label', '3D star field. Drag to look around and pinch or scroll to zoom.');
+    this.renderer.domElement.setAttribute('aria-label', 'Animated 3D solar system. Drag to look around and pinch or scroll to zoom.');
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -37,12 +39,19 @@ export class SceneManager {
 
     this.addStarField();
     this.addAmbientDust();
+    this.planetManager = new PlanetManager(this.scene, { mobile: this.mobileLayout });
 
     this.clock = new THREE.Clock();
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize, { passive: true });
     this.resize();
     this.animate();
+  }
+
+  getDefaultCameraPosition() {
+    return window.innerWidth < 700
+      ? new THREE.Vector3(0, 27, 76)
+      : new THREE.Vector3(0, 15, 42);
   }
 
   addStarField() {
@@ -116,6 +125,7 @@ export class SceneManager {
   }
 
   resetCamera() {
+    this.defaultCameraPosition.copy(this.getDefaultCameraPosition());
     this.camera.position.copy(this.defaultCameraPosition);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
@@ -123,9 +133,11 @@ export class SceneManager {
 
   animate = () => {
     this.animationFrame = requestAnimationFrame(this.animate);
-    const elapsed = this.clock.getElapsedTime();
+    const deltaSeconds = Math.min(this.clock.getDelta(), 0.05);
+    const elapsed = this.clock.elapsedTime;
     if (this.stars) this.stars.rotation.y = elapsed * 0.0012;
     if (this.dust) this.dust.rotation.y = -elapsed * 0.0007;
+    this.planetManager.update(deltaSeconds);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   };
@@ -134,10 +146,20 @@ export class SceneManager {
     cancelAnimationFrame(this.animationFrame);
     window.removeEventListener('resize', this.onResize);
     this.controls.dispose();
+    const disposedTextures = new Set();
     this.scene.traverse((object) => {
       object.geometry?.dispose?.();
-      if (Array.isArray(object.material)) object.material.forEach((m) => m.dispose());
-      else object.material?.dispose?.();
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => {
+        if (!material) return;
+        Object.values(material).forEach((value) => {
+          if (value?.isTexture && !disposedTextures.has(value)) {
+            value.dispose();
+            disposedTextures.add(value);
+          }
+        });
+        material.dispose();
+      });
     });
     this.renderer.dispose();
     this.renderer.domElement.remove();
